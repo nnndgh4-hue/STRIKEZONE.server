@@ -832,12 +832,19 @@ const server = http.createServer(async (req, res) => {
       await store.kvSet(k, JSON.stringify({ p: Math.min(5e7, (cur.p | 0) + p), l: Math.min(100000, (cur.l | 0) + l) }));
       return send(res, 200, { ok: true, user: target.name, pts: p, lvl: l });
     }
+    if (url === '/api/admin/peek' && req.method === 'GET') {
+      const u = await auth(req); if (!u || !isAdmin(u.name)) return send(res, 403, { error: 'Admins only.' });
+      const un = String((new URL(req.url, 'http://x')).searchParams.get('user') || '').trim(), t = NAME.test(un) ? await store.userByName(un.toLowerCase()) : null; if (!t) return send(res, 404, { error: 'No player has that username.' });
+      let d = null; try { const sv = await store.getSave(t.id); if (sv) d = JSON.parse(sv.data); } catch (e) { }
+      let g = null; try { g = JSON.parse(await store.kvGet('gp:' + t.name.toLowerCase()) || 'null'); } catch (e) { }
+      return send(res, 200, { user: t.name, has: !!d, lvl: d ? d.lvl | 0 : 0, pts: d ? d.pts | 0 : 0, coins: d ? d.coins | 0 : 0, pend: g ? { p: g.p | 0, l: g.l | 0 } : null });
+    }
     if (url === '/api/gp/claim' && req.method === 'POST') {
       const u = await auth(req); if (!u) return send(res, 401, { error: 'Please log in again.' });
       const k = 'gp:' + u.name.toLowerCase(); let g = null; try { g = JSON.parse(await store.kvGet(k) || 'null'); } catch (e) { }
       const p = g ? Math.max(0, g.p | 0) : 0, l = g ? Math.max(0, g.l | 0) : 0; if (!p && !l) return send(res, 200, { p: 0, l: 0 });
       await store.kvDel(k);
-      try { const prev = await store.getSave(u.id); if (prev) { const d = JSON.parse(prev.data); d.pts = Math.min(5e7, Math.round((d.pts || 0) + p)); d.lvl = Math.min(100000, Math.round((d.lvl || 1) + l)); await store.putSave(u.id, JSON.stringify(d), prev.upd, prev.at); } } catch (e) { console.error('gp', e.message); }
+      try { const prev = await store.getSave(u.id); if (prev) { const d = JSON.parse(prev.data); d.pts = Math.min(5e7, Math.round((d.pts || 0) + p)); d.lvl = Math.min(100000, Math.round((d.lvl || 1) + l)); await store.putSave(u.id, JSON.stringify(d), prev.upd, prev.at); await store.lbSet(u.id, u.name, d.pts, 0, dayKey()); lbCache = null; } } catch (e) { console.error('gp', e.message); }
       return send(res, 200, { p, l });
     }
     /* V110: admin item gifts (skins, weapons, name tag effects). They wait in the database until that player's game picks them up and confirms. */
