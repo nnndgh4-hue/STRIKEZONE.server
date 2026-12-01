@@ -821,6 +821,25 @@ const server = http.createServer(async (req, res) => {
       try { const prev = await store.getSave(u.id); if (prev) { const d = JSON.parse(prev.data); d.coins = Math.min(5e7, Math.round((d.coins || 0) + n)); await store.putSave(u.id, JSON.stringify(d), prev.upd, prev.at); } } catch (e) { console.error('gift', e.message); }
       return send(res, 200, { n });
     }
+    /* admin progress gifts: points and levels wait in the database until that player's game claims them (for players whose progress did not transfer between devices) */
+    if (url === '/api/admin/grant' && req.method === 'POST') {
+      const u = await auth(req); if (!u || !isAdmin(u.name)) return send(res, 403, { error: 'Admins only.' });
+      const b = await body(req), un = String(b.user || '').trim(), p = Math.round(Number(b.pts) || 0), l = Math.round(Number(b.lvl) || 0);
+      if (!NAME.test(un)) return send(res, 400, { error: 'Type the exact username of the player.' });
+      if (p < 0 || p > 5e6 || l < 0 || l > 5000 || (p + l) < 1) return send(res, 400, { error: 'Points must be 0 to 5,000,000 and levels 0 to 5,000 (at least one).' });
+      const target = await store.userByName(un.toLowerCase()); if (!target) return send(res, 404, { error: 'No player has that username.' });
+      const k = 'gp:' + target.name.toLowerCase(); let cur = { p: 0, l: 0 }; try { cur = JSON.parse(await store.kvGet(k) || '{}') || cur; } catch (e) { }
+      await store.kvSet(k, JSON.stringify({ p: Math.min(5e7, (cur.p | 0) + p), l: Math.min(100000, (cur.l | 0) + l) }));
+      return send(res, 200, { ok: true, user: target.name, pts: p, lvl: l });
+    }
+    if (url === '/api/gp/claim' && req.method === 'POST') {
+      const u = await auth(req); if (!u) return send(res, 401, { error: 'Please log in again.' });
+      const k = 'gp:' + u.name.toLowerCase(); let g = null; try { g = JSON.parse(await store.kvGet(k) || 'null'); } catch (e) { }
+      const p = g ? Math.max(0, g.p | 0) : 0, l = g ? Math.max(0, g.l | 0) : 0; if (!p && !l) return send(res, 200, { p: 0, l: 0 });
+      await store.kvDel(k);
+      try { const prev = await store.getSave(u.id); if (prev) { const d = JSON.parse(prev.data); d.pts = Math.min(5e7, Math.round((d.pts || 0) + p)); d.lvl = Math.min(100000, Math.round((d.lvl || 1) + l)); await store.putSave(u.id, JSON.stringify(d), prev.upd, prev.at); } } catch (e) { console.error('gp', e.message); }
+      return send(res, 200, { p, l });
+    }
     /* V110: admin item gifts (skins, weapons, name tag effects). They wait in the database until that player's game picks them up and confirms. */
     if (url === '/api/giftx' && req.method === 'POST') {
       const u = await auth(req); if (!u || !isAdmin(u.name)) return send(res, 403, { error: 'Admins only.' });
