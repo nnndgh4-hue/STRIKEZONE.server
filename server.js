@@ -397,16 +397,16 @@ function wsDrop(c) {
 function fixHost(r) { const h = r.pl.get(r.host); if (!h || h.vis !== 0) return; const n = [...r.pl.values()].find(o => o.vis !== 0); if (n) { r.host = n.pid; r.hs = Date.now(); roomOut(r, { t: 'h', host: n.pid }); } }
 
 /* ===== SQUID GAME (admin event). One global room. Stage 1: lobby, transport, numbers, host hand-over, revive, results, round 1 (red light, green light). ===== */
-const SQ = { on: false, rd: 0, ph: 'lobby', pl: new Map(), nextNo: 1, dele: '', light: 'g', lt: null, rt: null, rend: 0, fin: new Set(), len: 120, rdDead: [], peak: 0, rows: 10, mb: null, gl: null, fight: 0, winner: '', prized: 0 };
+const SQ = { on: false, rd: 0, ph: 'lobby', pl: new Map(), nextNo: 1, dele: '', light: 'g', lt: null, rt: null, rend: 0, fin: new Set(), len: 120, rdDead: [], peak: 0, rows: 10, mb: null, gl: null, fight: 0, winner: '', prized: 0, rk: 0, ri: null };
 function sqRoom() { let r = ROOMS.get('squid'); if (!r) { r = newRoom('squid', 'SQUID GAME', ''); r.priv = true; r.sq = 1; r.map = 'sq'; r.ph = 'play'; r.vend = Infinity; } return r; }
 const sqK = c => String(c.user.name).toLowerCase();
 const sqCan = c => !!(c.user && (isAdmin(c.user.name) || (SQ.dele && SQ.dele === sqK(c))));
 function sqAlive() { return [...SQ.pl.values()].filter(e => e.st === 'alive'); }
 function sqState(r, to) {
-  const o = { t: 'sq', e: 'st', on: SQ.on ? 1 : 0, rd: SQ.rd, ph: SQ.ph, light: SQ.light, dele: SQ.dele, left: SQ.ph === 'play' ? Math.max(0, SQ.rend - Date.now()) : 0, len: SQ.len, rows: SQ.rows, fight: SQ.fight, ad: [...(r ? r.pl.values() : [])].filter(o => o.user && isAdmin(o.user.name)).map(o => String(o.user.name).toLowerCase()), pl: [...SQ.pl.entries()].map(([k, e]) => [k, e.no, e.st, e.n]) };
+  const o = { t: 'sq', e: 'st', on: SQ.on ? 1 : 0, rd: SQ.rd, ph: SQ.ph, light: SQ.light, dele: SQ.dele, left: SQ.ph === 'play' ? Math.max(0, SQ.rend - Date.now()) : 0, len: SQ.len, rows: SQ.rows, fight: SQ.fight, ri: (SQ.ph === 'intro' || SQ.ph === 'play') ? SQ.ri : null, ad: [...(r ? r.pl.values() : [])].filter(o => o.user && isAdmin(o.user.name)).map(o => String(o.user.name).toLowerCase()), pl: [...SQ.pl.entries()].map(([k, e]) => [k, e.no, e.st, e.n]) };
   if (to) wsOut(to, o); else roomOut(r, o);
 }
-function sqReset() { clearTimeout(SQ.lt); clearTimeout(SQ.rt); SQ.on = false; SQ.rd = 0; SQ.ph = 'lobby'; SQ.pl.clear(); SQ.nextNo = 1; SQ.dele = ''; SQ.light = 'g'; SQ.fin = new Set(); SQ.rend = 0; SQ.rdDead = []; SQ.tug = null; SQ.peak = 0; clearInterval(SQ.tk); mbClear(); SQ.gl = null; SQ.fight = 0; SQ.winner = ''; SQ.prized = 0; }
+function sqReset() { clearTimeout(SQ.lt); clearTimeout(SQ.rt); SQ.on = false; SQ.rd = 0; SQ.ph = 'lobby'; SQ.pl.clear(); SQ.nextNo = 1; SQ.dele = ''; SQ.light = 'g'; SQ.fin = new Set(); SQ.rend = 0; SQ.rdDead = []; SQ.tug = null; SQ.peak = 0; clearInterval(SQ.tk); mbClear(); SQ.gl = null; SQ.fight = 0; SQ.winner = ''; SQ.prized = 0; SQ.ri = null; }
 function sqLeft(c, r) {
   if (!r.pl.size) { sqReset(); return; }
   if (c.user && SQ.dele && SQ.dele === sqK(c)) { SQ.dele = ''; sqState(r); }
@@ -555,6 +555,7 @@ function sqMsg(c, m) {
       SQ.tug = { t0, t1, free, a: 0, b: 0, pos: 0, done: 0, bk: new Map() }; if (free) SQ.fin.add(free);
       ev.t0 = t0; ev.t1 = t1; ev.free = free;
     }
+    ev.k = ++SQ.rk; SQ.ri = ev;
     roomOut(r, ev); sqState(r);
     SQ.rt = setTimeout(() => {
       if (SQ.ph !== 'intro') return; SQ.ph = 'play'; const len = ev.len; if (SQ.rd === 6) { SQ.rend = Date.now() + 60000; roomOut(r, { t: 'sq', e: 'go', left: 60000 }); sqState(r); SQ.rt = setTimeout(() => sqFight(r), 60300); return; } SQ.rend = Date.now() + len * 1000; roomOut(r, { t: 'sq', e: 'go', left: len * 1000 }); sqState(r);
