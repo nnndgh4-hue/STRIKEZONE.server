@@ -641,7 +641,7 @@ function wsMsg(c, m) {
         return wsOut(c, { t: 'w', id: -1, spec: 1, room: sr.id, name: sr.name, priv: 0, code: '', co: sr.co ? 1 : 0, cw: sr.cw | 0, host: sr.host, tm: 0, pl: sl, tc: tcOf(sr), el: Date.now() - sr.t0, sc: sr.sc, lb: lbOf(sr), map: sr.map, ph: sr.ph, vl: Math.max(0, sr.vend - Date.now()), vt: vcount(sr), pvp: sr.pvp | 0, need: sr.pvp ? 2 * sr.pvp : 0, rw: sr.rw || [0, 0], rn: sr.rn | 0 });
       }
       let r = null;
-      if (SQ.on && !m.test) r = sqRoom();
+      if (SQ.on && !m.test && m.sqv) r = sqRoom();   /* only clients that have the Squid Game map are sent in (an old cached page would show a normal map) */
       else if (m.cr) { const mc = clanOf(u.name); if (!mc) return soft('Join a clan to enter its room.'); r = crRoom(mc); }
       else if (m.ctf) { if (process.env.CTF_PRIVATE === '1' && !roleOf(u.name)) return soft('Capture the flag is only open to testers and developers right now.'); r = ctfRoom(); }
       else if (m.br && typeof m.br === 'object') { r = brRoom(String(m.br.m || ''), String(m.br.k || '')); }
