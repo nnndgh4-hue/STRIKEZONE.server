@@ -387,7 +387,7 @@ function pvpFull(r) { r.rkm = [...r.pl.values()].map(o => ({ n: o.name, tm: o.tm
 function wsDrop(c) {
   if (c.dead) return; c.dead = true; try { c.sock.destroy(); } catch (e) { }
   if (c.user) { if (USERS.get(c.user.id) === c) USERS.delete(c.user.id); if (SOLOS.get(c.user.id) === c) SOLOS.delete(c.user.id); }
-  const r = c.room; if (!r) return; if (c.spec) { if (r.sp) r.sp.delete(c); return; } r.pl.delete(c.pid);
+  const r = c.room; if (!r) return; if (c.spec) { if (r.sp) r.sp.delete(c); return; } r.pl.delete(c.pid); if (r.sq) { try { sqLeft(c, r); } catch (e) { } }
   if (!r.pl.size) { if (r.sp) for (const sp of [...r.sp]) { wsOut(sp, { t: 'err', m: 'That match has ended.', soft: 1 }); setTimeout(() => wsDrop(sp), 300); } ROOMS.delete(r.id); if (r.code) CODES.delete(r.code); return; }
   roomOut(r, { t: 'pl', id: c.pid }); roomOut(r, { t: 'tc', tc: tcOf(r) });
   if (r.pvp) { if (r.ph === 'wait') pvpQ(r); else pvpCheck(r); }
@@ -395,6 +395,75 @@ function wsDrop(c) {
   if (r.host === c.pid) { r.host = r.pl.keys().next().value; r.hs = Date.now(); roomOut(r, { t: 'h', host: r.host }); }
 }
 function fixHost(r) { const h = r.pl.get(r.host); if (!h || h.vis !== 0) return; const n = [...r.pl.values()].find(o => o.vis !== 0); if (n) { r.host = n.pid; r.hs = Date.now(); roomOut(r, { t: 'h', host: n.pid }); } }
+
+/* ===== SQUID GAME (admin event). One global room. Stage 1: lobby, transport, numbers, host hand-over, revive, results, round 1 (red light, green light). ===== */
+const SQ = { on: false, rd: 0, ph: 'lobby', pl: new Map(), nextNo: 1, dele: '', light: 'g', lt: null, rt: null, rend: 0, fin: new Set(), len: 120, rdDead: [] };
+function sqRoom() { let r = ROOMS.get('squid'); if (!r) { r = newRoom('squid', 'SQUID GAME', ''); r.priv = true; r.sq = 1; r.map = 'sq'; r.ph = 'play'; r.vend = Infinity; } return r; }
+const sqK = c => String(c.user.name).toLowerCase();
+const sqCan = c => !!(c.user && (isAdmin(c.user.name) || (SQ.dele && SQ.dele === sqK(c))));
+function sqAlive() { return [...SQ.pl.values()].filter(e => e.st === 'alive'); }
+function sqState(r, to) {
+  const o = { t: 'sq', e: 'st', on: SQ.on ? 1 : 0, rd: SQ.rd, ph: SQ.ph, light: SQ.light, dele: SQ.dele, left: SQ.ph === 'play' ? Math.max(0, SQ.rend - Date.now()) : 0, len: SQ.len, ad: [...(r ? r.pl.values() : [])].filter(o => o.user && isAdmin(o.user.name)).map(o => String(o.user.name).toLowerCase()), pl: [...SQ.pl.entries()].map(([k, e]) => [k, e.no, e.st, e.n]) };
+  if (to) wsOut(to, o); else roomOut(r, o);
+}
+function sqReset() { clearTimeout(SQ.lt); clearTimeout(SQ.rt); SQ.on = false; SQ.rd = 0; SQ.ph = 'lobby'; SQ.pl.clear(); SQ.nextNo = 1; SQ.dele = ''; SQ.light = 'g'; SQ.fin = new Set(); SQ.rend = 0; SQ.rdDead = []; }
+function sqLeft(c, r) {
+  if (!r.pl.size) { sqReset(); return; }
+  if (c.user && SQ.dele && SQ.dele === sqK(c)) { SQ.dele = ''; sqState(r); }
+}
+function sqJoined(c, r) {
+  if (isAdmin(c.user.name)) { sqState(r, c); return; }
+  const k = sqK(c); let e = SQ.pl.get(k);
+  if (!e) { e = { no: SQ.nextNo++, n: c.user.name, st: SQ.rd > 0 ? 'spec' : 'alive' }; SQ.pl.set(k, e); }
+  sqState(r);
+}
+function sqLightLoop(r) {
+  clearTimeout(SQ.lt); if (SQ.ph !== 'play') return;
+  const g = SQ.light === 'g' ? 'r' : 'g'; SQ.light = g; roomOut(r, { t: 'sq', e: 'light', v: g, at: Date.now() });
+  SQ.lt = setTimeout(() => sqLightLoop(r), g === 'g' ? 2500 + Math.random() * 4500 : 2200 + Math.random() * 2600);
+}
+function sqEndRound(r) {
+  if (SQ.ph !== 'play') return; clearTimeout(SQ.lt); clearTimeout(SQ.rt); SQ.ph = 'results';
+  const dead = [], surv = [];
+  for (const e of SQ.pl.values()) { if (e.st === 'alive') { if (SQ.fin.has(e.no)) surv.push({ no: e.no, n: e.n }); else { e.st = 'out'; dead.push({ no: e.no, n: e.n, late: 1 }); } } }
+  const died = SQ.rdDead.concat(dead), alive = sqAlive();
+  roomOut(r, { t: 'sq', e: 'res', rd: SQ.rd, dead: died, nd: died.length, surv: alive.map(e => ({ no: e.no, n: e.n })), ns: alive.length });
+  sqState(r);
+  SQ.rt = setTimeout(() => {
+    if (!SQ.on) return;
+    if (alive.length <= 1 && SQ.rd > 0) { SQ.ph = 'win'; roomOut(r, { t: 'sq', e: 'win', no: alive[0] ? alive[0].no : 0, n: alive[0] ? alive[0].n : '' }); sqState(r); return; }
+    SQ.ph = 'lobby'; roomOut(r, { t: 'sq', e: 'lobby' }); sqState(r);
+  }, 12000);
+}
+function sqMsg(c, m) {
+  const a = String(m.a || ''), adm = !!(c.user && isAdmin(c.user.name));
+  if (a === 'start') { if (!adm) return; const r0 = sqRoom(); sqReset(); SQ.on = true; for (const o of USERS.values()) { if ((o.room && o.room.sq) || o.solo || o.dead) continue; wsOut(o, { t: 'sqgo' }); } sqState(r0); return; }
+  const r = c.room; if (!r || !r.sq || !c.user) return;
+  if (a === 'die' || a === 'fin') {
+    const e = SQ.pl.get(sqK(c)); if (!e || e.st !== 'alive' || SQ.ph !== 'play' || SQ.fin.has(e.no)) return;
+    if (a === 'die') { e.st = 'out'; SQ.rdDead.push({ no: e.no, n: e.n }); roomOut(r, { t: 'sq', e: 'out', no: e.no, n: e.n, why: String(m.w || 'move').slice(0, 12) }); sqState(r); }
+    else { SQ.fin.add(e.no); roomOut(r, { t: 'sq', e: 'fin', no: e.no, n: e.n }); }
+    const left = sqAlive().filter(x => !SQ.fin.has(x.no)); if (!left.length) sqEndRound(r);
+    return;
+  }
+  if (!sqCan(c)) return;
+  if (a === 'stop') { if (!adm) return; SQ.on = false; roomOut(r, { t: 'sq', e: 'end' }); const k = r; sqReset(); SQ.on = false; return; }
+  if (a === 'len') { SQ.len = Math.max(30, Math.min(600, m.s | 0)); sqState(r); return; }
+  if (a === 'round') {
+    if (SQ.ph !== 'lobby' || ![1].includes(m.n | 0)) return;
+    SQ.rd = m.n | 0; SQ.ph = 'intro'; SQ.fin = new Set(); SQ.rdDead = []; SQ.light = 'r';
+    roomOut(r, { t: 'sq', e: 'rd', n: SQ.rd, len: SQ.len }); sqState(r);
+    SQ.rt = setTimeout(() => { if (SQ.ph !== 'intro') return; SQ.ph = 'play'; SQ.rend = Date.now() + SQ.len * 1000; roomOut(r, { t: 'sq', e: 'go', left: SQ.len * 1000 }); sqState(r); sqLightLoop(r); SQ.rt = setTimeout(() => sqEndRound(r), SQ.len * 1000 + 300); }, 9000);
+    return;
+  }
+  if (a === 'endround') { if (SQ.ph === 'play') sqEndRound(r); return; }
+  if (a === 'rev') { const e = [...SQ.pl.values()].find(x => x.no === (m.no | 0)); if (!e || e.st === 'alive') return; if (SQ.ph === 'win') { SQ.ph = 'lobby'; } e.st = 'alive'; roomOut(r, { t: 'sq', e: 'rev', no: e.no, n: e.n }); sqState(r); return; }
+  if (a === 'dele') {
+    if (!adm) return; const nm = String(m.n || '').toLowerCase();
+    if (!nm) SQ.dele = ''; else { const t = [...r.pl.values()].find(o => o.user && sqK(o) === nm && !isAdmin(o.user.name)); if (!t) return; SQ.dele = nm; }
+    sqState(r); return;
+  }
+}
 const num = (v, lim) => { v = Number(v); return Number.isFinite(v) ? Math.max(-lim, Math.min(lim, Math.round(v * 100) / 100)) : 0; };
 const USERS = new Map();   // user id -> client (one connection per account)
 /* ---------- chat filter: swear words become hashtags (####) for everybody ---------- */
@@ -451,7 +520,8 @@ function wsMsg(c, m) {
         return wsOut(c, { t: 'w', id: -1, spec: 1, room: sr.id, name: sr.name, priv: 0, code: '', co: sr.co ? 1 : 0, cw: sr.cw | 0, host: sr.host, tm: 0, pl: sl, tc: tcOf(sr), el: Date.now() - sr.t0, sc: sr.sc, lb: lbOf(sr), map: sr.map, ph: sr.ph, vl: Math.max(0, sr.vend - Date.now()), vt: vcount(sr), pvp: sr.pvp | 0, need: sr.pvp ? 2 * sr.pvp : 0, rw: sr.rw || [0, 0], rn: sr.rn | 0 });
       }
       let r = null;
-      if (m.cr) { const mc = clanOf(u.name); if (!mc) return soft('Join a clan to enter its room.'); r = crRoom(mc); }
+      if (SQ.on && !m.test) r = sqRoom();
+      else if (m.cr) { const mc = clanOf(u.name); if (!mc) return soft('Join a clan to enter its room.'); r = crRoom(mc); }
       else if (m.ctf) { if (process.env.CTF_PRIVATE === '1' && !roleOf(u.name)) return soft('Capture the flag is only open to testers and developers right now.'); r = ctfRoom(); }
       else if (m.br && typeof m.br === 'object') { r = brRoom(String(m.br.m || ''), String(m.br.k || '')); }
       else if (m.test) { if (!roleOf(u.name)) return soft('The test server is only for testers and developers.'); r = testRoom(); }
@@ -465,15 +535,16 @@ function wsMsg(c, m) {
         else { if (![1, 2, 3].includes(pn)) return soft('Pick 1v1, 2v2 or 3v3.'); r = m.rk ? pvpRoom(pn, { rk: 1, rt: rkEntry(u.name).r }) : pvpRoom(pn); }
       }
       else r = findRoom(team);
-      if (r.pl.size >= (r.co ? COMAX : r.ctf ? CTF_MAXP : r.br ? 12 : MAXP)) { if (m.create) ROOMS.delete(r.id); return soft('That server is full.'); }
+      if (r.pl.size >= (r.co ? COMAX : r.ctf ? CTF_MAXP : r.br ? 12 : r.sq ? 60 : MAXP)) { if (m.create) ROOMS.delete(r.id); return soft('That server is full.'); }
       if (old && old !== c && !adm) { wsOut(old, { t: 'err', m: 'You joined from another place.' }); wsDrop(old); }
       const pid = r.nextId++;
-      c.user = u; USERS.set(u.id, c); c.room = r; c.pid = pid; c.tm = (r.co || r.br || r.cr) ? 0 : r.pvp ? (tcOf(r)[0] <= tcOf(r)[1] ? 0 : 1) : (tcOf(r)[team] < (r.ctf ? CTF_MAXT : MAXT) ? team : 1 - team); if (r.clw) { const mc = clanOf(u.name); c.tm = mc && r.clw[0] === mc.id ? 0 : 1; } c.rt = rkEntry(u.name).r; c.rkc = rkShown(u.name); c.pa = true; c.name = u.name; c.ch = Math.max(0, Math.min(99, m.ch | 0)); c.admin = adm; c.role = roleOf(u.name); c.pr = pr; c.fx = fx; c.k = 0; c.d = 0;
+      c.user = u; USERS.set(u.id, c); c.room = r; c.pid = pid; c.tm = (r.co || r.br || r.cr || r.sq) ? 0 : r.pvp ? (tcOf(r)[0] <= tcOf(r)[1] ? 0 : 1) : (tcOf(r)[team] < (r.ctf ? CTF_MAXT : MAXT) ? team : 1 - team); if (r.clw) { const mc = clanOf(u.name); c.tm = mc && r.clw[0] === mc.id ? 0 : 1; } c.rt = rkEntry(u.name).r; c.rkc = rkShown(u.name); c.pa = true; c.name = u.name; c.ch = Math.max(0, Math.min(99, m.ch | 0)); c.admin = adm; c.role = roleOf(u.name); c.pr = pr; c.fx = fx; c.k = 0; c.d = 0;
       if (!r.host) { r.host = pid; r.hs = Date.now(); }
       const list = [...r.pl.values()].map(o => ({ id: o.pid, n: o.name, tm: o.tm, ch: o.ch, pr: o.pr | 0, fx: o.fx || '', rk: o.rkc | 0 }));
       r.pl.set(pid, c);
       wsOut(c, { t: 'w', id: pid, room: r.id, name: r.name, priv: (r.priv && r.code) ? 1 : 0, code: r.code, co: r.co ? 1 : 0, cw: r.cw | 0, host: r.host, tm: c.tm, pl: list, tc: tcOf(r), el: Date.now() - r.t0, sc: r.sc, lb: lbOf(r), map: r.map, ph: r.ph, vl: Math.max(0, r.vend - Date.now()), vt: vcount(r), pvp: r.pvp | 0, need: r.pvp ? 2 * r.pvp : 0, rw: r.rw || [0, 0], rn: r.rn | 0, role: c.role, test: r.test ? 1 : 0, ctf: r.ctf ? 1 : 0, cr: r.cr ? 1 : 0, br: r.br ? { m: r.bm, k: r.bk, ph: r.bph } : 0, cs: r.cs || null });
       if (r.evs && Object.keys(r.evs).length) wsOut(c, { t: 'acs', evs: r.evs });
+      if (r.sq) { try { sqJoined(c, r); } catch (e) { console.error('sq', e); } }
       roomOut(r, { t: 'pj', p: { id: pid, n: c.name, tm: c.tm, ch: c.ch, pr: c.pr | 0, fx: c.fx || '', rk: c.rkc | 0 } }, c); roomOut(r, { t: 'tc', tc: tcOf(r) });
       if (r.pvp && r.ph === 'wait') { pvpQ(r); if (r.pl.size >= 2 * r.pvp) pvpFull(r); }
     }).catch(() => wsDrop(c));
@@ -482,6 +553,7 @@ function wsMsg(c, m) {
   if (c.spec) return;   /* spectators only watch */
   if (c.solo && m.t !== 's' && m.t !== 'fx') return;
   const r = c.room, now = Date.now();
+  if (m.t === 'sq') { try { sqMsg(c, m); } catch (e) { console.error('sqMsg', e); } return; }
   if (m.t === 's') {
     if (now - c.ls < 30) return; c.ls = now;
     c.ps = { x: num(m.x, 200), y: num(m.y, 100), z: num(m.z, 200), yw: num(m.yw, 20), t: now };
@@ -822,6 +894,14 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { n });
     }
     /* UPDATE 10: personal daily-shop refreshes (max 4 a day, counted here so the price list cannot be skipped) */
+    /* SQUID GAME: admin starts or stops the event from anywhere (also from the menu) */
+    if (url === '/api/sq' && req.method === 'POST') {
+      const u = await auth(req); if (!u || !isAdmin(u.name)) return send(res, 403, { error: 'Admins only.' });
+      const b = await body(req);
+      if (b.a === 'start') { const r0 = sqRoom(); sqReset(); SQ.on = true; for (const o of USERS.values()) { if ((o.room && o.room.sq) || o.solo || o.dead) continue; wsOut(o, { t: 'sqgo' }); } return send(res, 200, { ok: true, on: true }); }
+      if (b.a === 'stop') { const r0 = ROOMS.get('squid'); if (r0) roomOut(r0, { t: 'sq', e: 'end' }); sqReset(); return send(res, 200, { ok: true, on: false }); }
+      return send(res, 200, { on: SQ.on });
+    }
     if (url === '/api/shop/refresh' && (req.method === 'GET' || req.method === 'POST')) {
       const u = await auth(req); if (!u) return send(res, 401, { error: 'Please log in again.' });
       const k = 'sr:' + u.name.toLowerCase(), d = dayKey(); let v = null; try { v = JSON.parse(await store.kvGet(k) || 'null'); } catch (e) { }
