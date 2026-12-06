@@ -821,6 +821,25 @@ const server = http.createServer(async (req, res) => {
       try { const prev = await store.getSave(u.id); if (prev) { const d = JSON.parse(prev.data); d.coins = Math.min(5e7, Math.round((d.coins || 0) + n)); await store.putSave(u.id, JSON.stringify(d), prev.upd, prev.at); } } catch (e) { console.error('gift', e.message); }
       return send(res, 200, { n });
     }
+    /* UPDATE 10: personal daily-shop refreshes (max 4 a day, counted here so the price list cannot be skipped) */
+    if (url === '/api/shop/refresh' && (req.method === 'GET' || req.method === 'POST')) {
+      const u = await auth(req); if (!u) return send(res, 401, { error: 'Please log in again.' });
+      const k = 'sr:' + u.name.toLowerCase(), d = dayKey(); let v = null; try { v = JSON.parse(await store.kvGet(k) || 'null'); } catch (e) { }
+      let n = v && v.d === d ? Math.max(0, Math.min(4, v.n | 0)) : 0;
+      if (req.method === 'GET') return send(res, 200, { d, n });
+      if (n >= 4) return send(res, 400, { error: 'No more refreshes today.' });
+      n++; await store.kvSet(k, JSON.stringify({ d, n })); return send(res, 200, { ok: true, d, n });
+    }
+    /* UPDATE 10: profile picture. Only the owner can ever read it. */
+    if (url === '/api/pf' && (req.method === 'GET' || req.method === 'PUT')) {
+      const u = await auth(req); if (!u) return send(res, 401, { error: 'Please log in again.' });
+      const k = 'pf:' + u.name.toLowerCase();
+      if (req.method === 'GET') return send(res, 200, { img: String(await store.kvGet(k) || '') });
+      const b = await body(req), img = String(b.img || '');
+      if (!img) { await store.kvDel(k); return send(res, 200, { ok: true, img: '' }); }
+      if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(img) || img.length > 60000) return send(res, 400, { error: 'That picture is not valid or too big.' });
+      await store.kvSet(k, img); return send(res, 200, { ok: true });
+    }
     /* admin progress gifts: points and levels wait in the database until that player's game claims them (for players whose progress did not transfer between devices) */
     if (url === '/api/admin/grant' && req.method === 'POST') {
       const u = await auth(req); if (!u || !isAdmin(u.name)) return send(res, 403, { error: 'Admins only.' });
