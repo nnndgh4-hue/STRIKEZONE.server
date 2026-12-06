@@ -403,10 +403,10 @@ const sqK = c => String(c.user.name).toLowerCase();
 const sqCan = c => !!(c.user && (isAdmin(c.user.name) || (SQ.dele && SQ.dele === sqK(c))));
 function sqAlive() { return [...SQ.pl.values()].filter(e => e.st === 'alive'); }
 function sqState(r, to) {
-  const o = { t: 'sq', e: 'st', on: SQ.on ? 1 : 0, rd: SQ.rd, ph: SQ.ph, light: SQ.light, dele: SQ.dele, left: SQ.ph === 'play' ? Math.max(0, SQ.rend - Date.now()) : 0, len: SQ.len, rows: SQ.rows, fight: SQ.fight, ri: (SQ.ph === 'intro' || SQ.ph === 'play') ? SQ.ri : null, ad: [...(r ? r.pl.values() : [])].filter(o => o.user && isAdmin(o.user.name)).map(o => String(o.user.name).toLowerCase()), pl: [...SQ.pl.entries()].map(([k, e]) => [k, e.no, e.st, e.n]) };
+  const o = { t: 'sq', e: 'st', on: SQ.on ? 1 : 0, rd: SQ.rd, ph: SQ.ph, light: SQ.light, dele: SQ.dele, left: SQ.ph === 'play' ? Math.max(0, SQ.rend - Date.now()) : 0, len: SQ.len, rows: SQ.rows, fight: SQ.fight, ri: (SQ.ph === 'intro' || SQ.ph === 'play') ? SQ.ri : null, ad: [...(r ? r.pl.values() : [])].filter(o => o.user && isAdmin(o.user.name)).map(o => String(o.user.name).toLowerCase()), pl: [...SQ.pl.entries()].map(([k, e]) => [k, e.no, e.st, e.n, e.ro || 0]) };
   if (to) wsOut(to, o); else roomOut(r, o);
 }
-function sqReset() { clearTimeout(SQ.lt); clearTimeout(SQ.rt); SQ.on = false; SQ.rd = 0; SQ.ph = 'lobby'; SQ.pl.clear(); SQ.nextNo = 1; SQ.dele = ''; SQ.light = 'g'; SQ.fin = new Set(); SQ.rend = 0; SQ.rdDead = []; SQ.tug = null; SQ.peak = 0; clearInterval(SQ.tk); mbClear(); SQ.gl = null; SQ.fight = 0; SQ.winner = ''; SQ.prized = 0; SQ.ri = null; }
+function sqReset() { clearTimeout(SQ.ft); clearTimeout(SQ.lt); clearTimeout(SQ.rt); SQ.on = false; SQ.rd = 0; SQ.ph = 'lobby'; SQ.pl.clear(); SQ.nextNo = 1; SQ.dele = ''; SQ.light = 'g'; SQ.fin = new Set(); SQ.rend = 0; SQ.rdDead = []; SQ.tug = null; SQ.peak = 0; clearInterval(SQ.tk); mbClear(); SQ.gl = null; SQ.fight = 0; SQ.winner = ''; SQ.prized = 0; SQ.ri = null; }
 function sqLeft(c, r) {
   if (!r.pl.size) { sqReset(); return; }
   if (c.user && SQ.dele && SQ.dele === sqK(c)) { SQ.dele = ''; sqState(r); }
@@ -430,7 +430,7 @@ function sqEndRound(r) {
   if (SQ.ph !== 'play') return; clearTimeout(SQ.lt); clearTimeout(SQ.rt); clearInterval(SQ.tk); mbClear(); SQ.ph = 'results';
   if (SQ.rd === 5) roomOut(r, { t: 'sq', e: 'glexp' });
   const dead = [], surv = [];
-  for (const e of SQ.pl.values()) { if (e.st === 'alive') { if (SQ.fin.has(e.no)) surv.push({ no: e.no, n: e.n }); else { e.st = 'out'; dead.push({ no: e.no, n: e.n, late: 1 }); } } }
+  for (const e of SQ.pl.values()) { if (e.st === 'alive') { if (SQ.fin.has(e.no)) surv.push({ no: e.no, n: e.n }); else { e.st = 'out'; e.ro = SQ.rd; dead.push({ no: e.no, n: e.n, late: 1 }); } } }
   const died = SQ.rdDead.concat(dead), alive = sqAlive();
   roomOut(r, { t: 'sq', e: 'res', rd: SQ.rd, dead: died, nd: died.length, surv: alive.map(e => ({ no: e.no, n: e.n })), ns: alive.length });
   sqState(r);
@@ -474,7 +474,7 @@ function mbPrep() {
 function mbStart(r) { if (SQ.mb) for (const p of SQ.mb.pairs) mbTurn(r, p); }
 function sqOne(r, e, kind, why) {
   if (!e || e.st !== 'alive' || SQ.ph !== 'play' || SQ.fin.has(e.no)) return;
-  if (kind === 'die') { e.st = 'out'; SQ.rdDead.push({ no: e.no, n: e.n }); roomOut(r, { t: 'sq', e: 'out', no: e.no, n: e.n, why: String(why || 'move').slice(0, 12) }); sqState(r); if (sqAlive().length === 1 && SQ.peak >= 2) { setTimeout(() => { if (SQ.ph === 'play') sqWin(r); }, 1800); return; } }
+  if (kind === 'die') { e.st = 'out'; e.ro = SQ.rd; SQ.rdDead.push({ no: e.no, n: e.n }); roomOut(r, { t: 'sq', e: 'out', no: e.no, n: e.n, why: String(why || 'move').slice(0, 12) }); sqState(r); if (sqAlive().length === 1 && SQ.peak >= 2) { setTimeout(() => { if (SQ.ph === 'play') sqWin(r); }, 1800); return; } }
   else { SQ.fin.add(e.no); roomOut(r, { t: 'sq', e: 'fin', no: e.no, n: e.n }); }
   const left = sqAlive().filter(x => !SQ.fin.has(x.no)); if (!left.length) sqEndRound(r);
 }
@@ -546,7 +546,7 @@ function sqMsg(c, m) {
     if (SQ.ph !== 'lobby' || ![1, 2, 3, 4, 5, 6].includes(m.n | 0)) return;
     SQ.peak = Math.max(SQ.peak, sqAlive().length); SQ.rd = m.n | 0; SQ.ph = 'intro'; SQ.fin = new Set(); SQ.rdDead = []; SQ.light = 'r'; SQ.tug = null;
     const ev = { t: 'sq', e: 'rd', n: SQ.rd, len: SQ.rd === 3 ? Math.min(SQ.len, 90) : SQ.rd === 4 ? Math.max(SQ.len, 180) : SQ.len };
-    if (SQ.rd === 6) { ev.len = 60; }
+    if (SQ.rd === 6) { ev.len = 30; }
     if (SQ.rd === 5) { ev.rows = SQ.rows; ev.len = Math.max(SQ.len, SQ.rows * 25); }
     if (SQ.rd === 4) { mbPrep(); ev.pa = SQ.mb.pairs.map(p => [p.a, p.b]); ev.free = SQ.mb.free; }
     if (SQ.rd === 3) {   /* tug of war: shuffle the living into two teams, an odd one out gets a free pass */
@@ -558,18 +558,25 @@ function sqMsg(c, m) {
     ev.k = ++SQ.rk; SQ.ri = ev;
     roomOut(r, ev); sqState(r);
     SQ.rt = setTimeout(() => {
-      if (SQ.ph !== 'intro') return; SQ.ph = 'play'; const len = ev.len; if (SQ.rd === 6) { SQ.rend = Date.now() + 60000; roomOut(r, { t: 'sq', e: 'go', left: 60000 }); sqState(r); SQ.rt = setTimeout(() => sqFight(r), 60300); return; } SQ.rend = Date.now() + len * 1000; roomOut(r, { t: 'sq', e: 'go', left: len * 1000 }); sqState(r);
+      if (SQ.ph !== 'intro') return; SQ.ph = 'play'; const len = ev.len; if (SQ.rd === 6) { SQ.rend = Date.now() + 30000; roomOut(r, { t: 'sq', e: 'go', left: 30000 }); sqState(r); SQ.rt = setTimeout(() => sqFight(r), 30300); return; } SQ.rend = Date.now() + len * 1000; roomOut(r, { t: 'sq', e: 'go', left: len * 1000 }); sqState(r);
       if (SQ.rd === 1) sqLightLoop(r); if (SQ.rd === 3) sqTugRun(r); if (SQ.rd === 4) mbStart(r); if (SQ.rd === 5) glStart(r);
       SQ.rt = setTimeout(() => { if (SQ.rd === 3 && SQ.tug && !SQ.tug.done) sqTugEnd(r, 'time'); else if (SQ.rd === 4) { mbForce(r); if (SQ.ph === 'play') sqEndRound(r); } else if (SQ.rd !== 3) sqEndRound(r); }, len * 1000 + 300);
     }, 9000);
     return;
   }
   if (a === 'endround') { if (SQ.ph === 'play' && SQ.rd !== 6) sqEndRound(r); return; }
+  if (a === 'view') { if (!adm) return; roomOut(r, { t: 'sq', e: 'view', no: m.all ? 0 : (m.no | 0), all: m.all ? 1 : 0 }); return; }
   if (a === 'prize') {
     if (!adm || SQ.ph !== 'win' || !SQ.winner || SQ.prized) return; const n = [456, 4560, 45600, 456000].includes(m.n | 0) ? m.n | 0 : 0; if (!n) return; SQ.prized = 1;
     const w = [...SQ.pl.values()].find(x => String(x.n).toLowerCase() === SQ.winner), key = 'gift:' + SQ.winner;
     (async () => { try { const cur = Math.max(0, Math.round(Number(await store.kvGet(key)) || 0)); await store.kvSet(key, String(Math.min(cur + n, 5e7))); } catch (e) { console.error('prize', e.message); } })();
-    roomOut(r, { t: 'sq', e: 'prize', n, no: w ? w.no : 0, nm: w ? w.n : SQ.winner }); return;
+    roomOut(r, { t: 'sq', e: 'prize', n, no: w ? w.no : 0, nm: w ? w.n : SQ.winner });
+    /* after the cutscene: the final results of everybody, then the whole game ends */
+    clearTimeout(SQ.ft); SQ.ft = setTimeout(() => {
+      const rows = [...SQ.pl.values()].sort((x, y) => (x.st === 'alive' ? 0 : 1) - (y.st === 'alive' ? 0 : 1) || x.no - y.no).map(e => [e.no, e.n, e.st === 'alive' ? 'alive' : 'out', e.ro || 0]);
+      roomOut(r, { t: 'sq', e: 'final', rows, prize: n, win: w ? w.n : SQ.winner });
+      SQ.ft = setTimeout(() => { if (SQ.on) { SQ.on = false; roomOut(r, { t: 'sq', e: 'end' }); sqReset(); SQ.on = false; } }, 40000);
+    }, 24000); return;
   }
   if (a === 'rev') { const e = [...SQ.pl.values()].find(x => x.no === (m.no | 0)); if (!e || e.st === 'alive') return; if (SQ.ph === 'win') { SQ.ph = 'lobby'; } e.st = 'alive'; SQ.peak = Math.max(SQ.peak, sqAlive().length); roomOut(r, { t: 'sq', e: 'rev', no: e.no, n: e.n }); sqState(r); return; }
   if (a === 'dele') {
@@ -801,7 +808,7 @@ setInterval(() => {
   const n = Date.now();
   for (const r of ROOMS.values()) {
    try {
-    if (r.solo || r.test || r.ctf || r.br || r.cr) continue;
+    if (r.solo || r.test || r.ctf || r.br || r.cr || r.sq) continue;   /* the Squid Game has its own rounds: no 10-minute match timer, no draw */
     if (r.co) { if ((r.ph === 'vote' || r.ph === 'break') && n >= r.vend) startRound(r); continue; }
     if (r.pvp) {
       if (r.ph === 'play' && n - r.t0 >= PVP_RT) { const a0 = pvpAlive(r, 0), a1 = pvpAlive(r, 1); pvpEnd(r, a0 > a1 ? 0 : a1 > a0 ? 1 : r.sc[0] > r.sc[1] ? 0 : r.sc[1] > r.sc[0] ? 1 : -1); }
