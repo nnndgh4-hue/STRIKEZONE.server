@@ -170,12 +170,13 @@ const HG_ITEMS = { bread: 100, water: 50, medkit: 200, trident: 350 };
 function hgRoom() { const r = newRoom('hg-' + Date.now().toString(36) + Math.floor(Math.random() * 99), 'HUNGER GAMES', ''); r.priv = true; r.hg = 1; r.map = 'hg'; r.ph = 'play'; r.vend = Infinity; r.cs = null; r.sup = 0; r.hgs = 'lobby'; r.hv = new Set(); return r; }
 /* Hunger Games lobby: players wait here, and when half of them vote the match starts. One random player plays, the others watch live and can sponsor. */
 function hgLobby() { for (const r of ROOMS.values()) if (r.hg && r.hgs === 'lobby' && r.pl.size < 24) return r; const r = hgRoom(); r.hgs = 'lobby'; r.hv = new Set(); r.hgn = Date.now(); return r; }
-function hgLobbyOut(r) { const names = [...r.pl.values()].map(o => ({ id: o.pid, n: o.name, v: r.hv.has(o.pid) ? 1 : 0 })); const need = Math.max(1, Math.ceil(r.pl.size / 2)); roomOut(r, { t: 'hg', a: 'lobby', pl: names, v: r.hv.size, need }); }
+function hgMapTally(r) { const t = { forest: 0, quell: 0 }; if (r.hmv) for (const [id, m] of r.hmv) if (r.pl.has(id) && t[m] !== undefined) t[m]++; return t; }
+function hgLobbyOut(r) { const names = [...r.pl.values()].map(o => ({ id: o.pid, n: o.name, v: r.hv.has(o.pid) ? 1 : 0, mp: (r.hmv && r.hmv.get(o.pid)) || '' })); const need = Math.max(1, Math.ceil(r.pl.size / 2)); roomOut(r, { t: 'hg', a: 'lobby', pl: names, v: r.hv.size, need, mv: hgMapTally(r) }); }
 function hgLobbyCheck(r) { if (r.hgs !== 'lobby' || !r.pl.size) return; for (const id of [...r.hv]) if (!r.pl.has(id)) r.hv.delete(id); if (r.hv.size >= Math.max(1, Math.ceil(r.pl.size / 2))) hgGo(r); else hgLobbyOut(r); }
-function hgGo(r) { const ids = [...r.pl.keys()]; r.host = ids[(Math.random() * ids.length) | 0]; r.hs = Date.now(); r.hgs = 'live'; r.t0 = Date.now(); const slots = [...Array(24).keys()]; for (let i = slots.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [slots[i], slots[j]] = [slots[j], slots[i]]; } const sl = {}, nm = {}; ids.forEach((id, i) => { sl[id] = slots[i]; nm[slots[i]] = r.pl.get(id).name; }); r.hgmeta = { seed: (Math.random() * 2147483647) | 0, sl, nm, host: r.host }; r.rdy = new Set(); r.began = 0; const h = r.pl.get(r.host); roomOut(r, Object.assign({ t: 'hg', a: 'go', hn: h ? h.name : '' }, r.hgmeta)); setTimeout(() => hgBegin(r), 45000); }
+function hgGo(r) { const ids = [...r.pl.keys()]; r.host = ids[(Math.random() * ids.length) | 0]; r.hs = Date.now(); r.hgs = 'live'; r.t0 = Date.now(); const mt = hgMapTally(r), map = mt.quell > mt.forest ? 'quell' : 'forest'; const slots = [...Array(map === 'quell' ? 48 : 24).keys()]; for (let i = slots.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [slots[i], slots[j]] = [slots[j], slots[i]]; } const sl = {}, nm = {}; ids.forEach((id, i) => { sl[id] = slots[i]; nm[slots[i]] = r.pl.get(id).name; }); r.hgmeta = { seed: (Math.random() * 2147483647) | 0, sl, nm, host: r.host, map }; r.rdy = new Set(); r.began = 0; const h = r.pl.get(r.host); roomOut(r, Object.assign({ t: 'hg', a: 'go', hn: h ? h.name : '' }, r.hgmeta)); setTimeout(() => hgBegin(r), 45000); }
 function hgBegin(r) { if (r.began || !ROOMS.has(r.id)) return; r.began = 1; roomOut(r, { t: 'hg', a: 'begin' }); }
-const HG_GUEST = new Set(['p', 'pk', 'bp', 'drop', 'hit', 'talk']);
-const HG_HOSTOUT = new Set(['ia', 'ir', 'bg', 'bs', 'hurt', 'gift', 'msg', 'end', 'say']);
+const HG_GUEST = new Set(['p', 'pk', 'bp', 'drop', 'hit', 'talk', 'thn', 'vol']);
+const HG_HOSTOUT = new Set(['ia', 'ir', 'bg', 'bs', 'hurt', 'gift', 'msg', 'end', 'say', 'thn', 'vol']);
 function hgSpecMsg(c, m, r) {
   const now = Date.now(); if (now - (c.lhg || 0) < 1200) return; c.lhg = now;
   const h = r.pl.get(r.host); if (!h) return;
@@ -700,13 +701,16 @@ function wsMsg(c, m) {
   const r = c.room, now = Date.now();
   if (m.t === 'hg' && r.hg) {
     if (m.a === 'vote') { if (r.hgs !== 'lobby') return; if (m.v === 0) r.hv.delete(c.pid); else r.hv.add(c.pid); return hgLobbyCheck(r); }
+    if (m.a === 'mvote') { if (r.hgs !== 'lobby') return; if (!r.hmv) r.hmv = new Map(); if (m.map === 'forest' || m.map === 'quell') r.hmv.set(c.pid, m.map); else r.hmv.delete(c.pid); return hgLobbyOut(r); }
     if (m.a === 'rdy') { if (r.hgs === 'live' && r.rdy) { r.rdy.add(c.pid); if (r.rdy.size >= r.pl.size) hgBegin(r); } return; }
     if (m.a === 'chat') { const tx = String(m.txt || '').slice(0, 120); if (tx && now - (c.lhc || 0) > 400) { c.lhc = now; roomOut(r, { t: 'hg', a: 'chat', who: c.name, txt: tx }, c); } return; }
     if (c.pid !== r.host) {
       if (r.hgs !== 'live') return;
+      if (m.a === 'vol' && !(c.user && isAdmin(c.user.name))) return;
       if (HG_GUEST.has(m.a)) { const sn = JSON.stringify(m); if (sn.length > 1500) return; const h = r.pl.get(r.host); if (h) wsOut(h, Object.assign({}, m, { t: 'hg', f: c.pid })); return; }
       return hgSpecMsg(c, m, r);
     }
+    if (m.a === 'vol' && !(c.user && isAdmin(c.user.name))) return;
     if (HG_HOSTOUT.has(m.a)) { const sn = JSON.stringify(m); if (sn.length > 2000) return; const out = Object.assign({}, m, { t: 'hg' }); if (m.a === 'end' && r.hgs === 'live') { r.hgs = 'over'; setTimeout(() => { if (!ROOMS.has(r.id)) return; roomOut(r, { t: 'err', m: 'The Hunger Games are over.', soft: 1 }); for (const o of [...r.pl.values()]) wsDrop(o); for (const sp of [...(r.sp || [])]) wsDrop(sp); }, 20000); } if (m.to) { const o = r.pl.get(m.to | 0); if (o) wsOut(o, out); } else roomOut(r, out, c); return; }
     if (m.a === 'st' && m.s && typeof m.s === 'object') { if (now - (c.lhs || 0) < 60) return; c.lhs = now; const sn = JSON.stringify(m.s); if (sn.length > 40000) return; r.cs = m.s; roomOut(r, { t: 'hg', a: 'st', s: m.s }, c); }
     else if (m.a === 'ev' && m.e && typeof m.e === 'object') { const sn = JSON.stringify(m.e); if (sn.length > 2000) return; roomOut(r, { t: 'hg', a: 'ev', e: m.e }, c); }
