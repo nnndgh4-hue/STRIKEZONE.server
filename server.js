@@ -175,7 +175,7 @@ function hgLobbyCheck(r) { if (r.hgs !== 'lobby' || !r.pl.size) return; for (con
 function hgGo(r) { const ids = [...r.pl.keys()]; r.host = ids[(Math.random() * ids.length) | 0]; r.hs = Date.now(); r.hgs = 'live'; r.t0 = Date.now(); const slots = [...Array(24).keys()]; for (let i = slots.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [slots[i], slots[j]] = [slots[j], slots[i]]; } const sl = {}, nm = {}; ids.forEach((id, i) => { sl[id] = slots[i]; nm[slots[i]] = r.pl.get(id).name; }); r.hgmeta = { seed: (Math.random() * 2147483647) | 0, sl, nm, host: r.host }; r.rdy = new Set(); r.began = 0; const h = r.pl.get(r.host); roomOut(r, Object.assign({ t: 'hg', a: 'go', hn: h ? h.name : '' }, r.hgmeta)); setTimeout(() => hgBegin(r), 45000); }
 function hgBegin(r) { if (r.began || !ROOMS.has(r.id)) return; r.began = 1; roomOut(r, { t: 'hg', a: 'begin' }); }
 const HG_GUEST = new Set(['p', 'pk', 'bp', 'drop', 'hit']);
-const HG_HOSTOUT = new Set(['ia', 'ir', 'bg', 'bs', 'hurt', 'gift', 'msg']);
+const HG_HOSTOUT = new Set(['ia', 'ir', 'bg', 'bs', 'hurt', 'gift', 'msg', 'end']);
 function hgSpecMsg(c, m, r) {
   const now = Date.now(); if (now - (c.lhg || 0) < 1200) return; c.lhg = now;
   const h = r.pl.get(r.host); if (!h) return;
@@ -707,7 +707,7 @@ function wsMsg(c, m) {
       if (HG_GUEST.has(m.a)) { const sn = JSON.stringify(m); if (sn.length > 1500) return; const h = r.pl.get(r.host); if (h) wsOut(h, Object.assign({}, m, { t: 'hg', f: c.pid })); return; }
       return hgSpecMsg(c, m, r);
     }
-    if (HG_HOSTOUT.has(m.a)) { const sn = JSON.stringify(m); if (sn.length > 2000) return; const out = Object.assign({}, m, { t: 'hg' }); if (m.to) { const o = r.pl.get(m.to | 0); if (o) wsOut(o, out); } else roomOut(r, out, c); return; }
+    if (HG_HOSTOUT.has(m.a)) { const sn = JSON.stringify(m); if (sn.length > 2000) return; const out = Object.assign({}, m, { t: 'hg' }); if (m.a === 'end' && r.hgs === 'live') { r.hgs = 'over'; setTimeout(() => { if (!ROOMS.has(r.id)) return; roomOut(r, { t: 'err', m: 'The Hunger Games are over.', soft: 1 }); for (const o of [...r.pl.values()]) wsDrop(o); for (const sp of [...(r.sp || [])]) wsDrop(sp); }, 20000); } if (m.to) { const o = r.pl.get(m.to | 0); if (o) wsOut(o, out); } else roomOut(r, out, c); return; }
     if (m.a === 'st' && m.s && typeof m.s === 'object') { if (now - (c.lhs || 0) < 60) return; c.lhs = now; const sn = JSON.stringify(m.s); if (sn.length > 40000) return; r.cs = m.s; roomOut(r, { t: 'hg', a: 'st', s: m.s }, c); }
     else if (m.a === 'ev' && m.e && typeof m.e === 'object') { const sn = JSON.stringify(m.e); if (sn.length > 2000) return; roomOut(r, { t: 'hg', a: 'ev', e: m.e }, c); }
     return;
