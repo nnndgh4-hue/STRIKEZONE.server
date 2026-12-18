@@ -406,7 +406,7 @@ function wsDrop(c) {
   if (c.user) { if (USERS.get(c.user.id) === c) USERS.delete(c.user.id); if (SOLOS.get(c.user.id) === c) SOLOS.delete(c.user.id); }
   const r = c.room; if (!r) return; if (c.spec) { if (r.sp) r.sp.delete(c); return; } r.pl.delete(c.pid); if (r.sq) { try { sqLeft(c, r); } catch (e) { } }
   if (r.hg && r.hgs === 'live' && r.host !== c.pid) { const hh = r.pl.get(r.host); if (hh) wsOut(hh, { t: 'hg', a: 'left', f: c.pid }); }
-  if (r.hg && r.hgs === 'live' && r.host === c.pid && r.pl.size) { roomOut(r, { t: 'err', m: 'The player left, so the match has ended.', soft: 1 }); for (const o of [...r.pl.values()]) setTimeout(() => wsDrop(o), 300); }
+  if (r.hg && r.hgs === 'live' && r.host === c.pid && r.pl.size) { r.host = r.pl.keys().next().value; r.hs = Date.now(); r.cs = null; roomOut(r, { t: 'hg', a: 'host', host: r.host, old: c.pid }); }
   if (!r.pl.size) { if (r.sp) for (const sp of [...r.sp]) { wsOut(sp, { t: 'err', m: 'That match has ended.', soft: 1 }); setTimeout(() => wsDrop(sp), 300); } ROOMS.delete(r.id); if (r.code) CODES.delete(r.code); return; }
   roomOut(r, { t: 'pl', id: c.pid }); roomOut(r, { t: 'tc', tc: tcOf(r) });
   if (r.hg && r.hgs === 'lobby') { hgLobbyCheck(r); return; }
