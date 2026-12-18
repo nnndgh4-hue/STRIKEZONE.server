@@ -172,7 +172,10 @@ function hgRoom() { const r = newRoom('hg-' + Date.now().toString(36) + Math.flo
 function hgLobby() { for (const r of ROOMS.values()) if (r.hg && r.hgs === 'lobby' && r.pl.size < 24) return r; const r = hgRoom(); r.hgs = 'lobby'; r.hv = new Set(); r.hgn = Date.now(); return r; }
 function hgLobbyOut(r) { const names = [...r.pl.values()].map(o => ({ id: o.pid, n: o.name, v: r.hv.has(o.pid) ? 1 : 0 })); const need = Math.max(1, Math.ceil(r.pl.size / 2)); roomOut(r, { t: 'hg', a: 'lobby', pl: names, v: r.hv.size, need }); }
 function hgLobbyCheck(r) { if (r.hgs !== 'lobby' || !r.pl.size) return; for (const id of [...r.hv]) if (!r.pl.has(id)) r.hv.delete(id); if (r.hv.size >= Math.max(1, Math.ceil(r.pl.size / 2))) hgGo(r); else hgLobbyOut(r); }
-function hgGo(r) { const ids = [...r.pl.keys()]; r.host = ids[(Math.random() * ids.length) | 0]; r.hs = Date.now(); r.hgs = 'live'; r.t0 = Date.now(); const h = r.pl.get(r.host); roomOut(r, { t: 'hg', a: 'go', host: r.host, hn: h ? h.name : '' }); }
+function hgGo(r) { const ids = [...r.pl.keys()]; r.host = ids[(Math.random() * ids.length) | 0]; r.hs = Date.now(); r.hgs = 'live'; r.t0 = Date.now(); const slots = [...Array(24).keys()]; for (let i = slots.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [slots[i], slots[j]] = [slots[j], slots[i]]; } const sl = {}, nm = {}; ids.forEach((id, i) => { sl[id] = slots[i]; nm[slots[i]] = r.pl.get(id).name; }); r.hgmeta = { seed: (Math.random() * 2147483647) | 0, sl, nm, host: r.host }; r.rdy = new Set(); r.began = 0; const h = r.pl.get(r.host); roomOut(r, Object.assign({ t: 'hg', a: 'go', hn: h ? h.name : '' }, r.hgmeta)); setTimeout(() => hgBegin(r), 45000); }
+function hgBegin(r) { if (r.began || !ROOMS.has(r.id)) return; r.began = 1; roomOut(r, { t: 'hg', a: 'begin' }); }
+const HG_GUEST = new Set(['p', 'pk', 'bp', 'drop', 'hit']);
+const HG_HOSTOUT = new Set(['ia', 'ir', 'bg', 'bs', 'hurt', 'gift', 'msg']);
 function hgSpecMsg(c, m, r) {
   const now = Date.now(); if (now - (c.lhg || 0) < 1200) return; c.lhg = now;
   const h = r.pl.get(r.host); if (!h) return;
@@ -402,6 +405,7 @@ function wsDrop(c) {
   if (c.dead) return; c.dead = true; try { c.sock.destroy(); } catch (e) { }
   if (c.user) { if (USERS.get(c.user.id) === c) USERS.delete(c.user.id); if (SOLOS.get(c.user.id) === c) SOLOS.delete(c.user.id); }
   const r = c.room; if (!r) return; if (c.spec) { if (r.sp) r.sp.delete(c); return; } r.pl.delete(c.pid); if (r.sq) { try { sqLeft(c, r); } catch (e) { } }
+  if (r.hg && r.hgs === 'live' && r.host !== c.pid) { const hh = r.pl.get(r.host); if (hh) wsOut(hh, { t: 'hg', a: 'left', f: c.pid }); }
   if (r.hg && r.hgs === 'live' && r.host === c.pid && r.pl.size) { roomOut(r, { t: 'err', m: 'The player left, so the match has ended.', soft: 1 }); for (const o of [...r.pl.values()]) setTimeout(() => wsDrop(o), 300); }
   if (!r.pl.size) { if (r.sp) for (const sp of [...r.sp]) { wsOut(sp, { t: 'err', m: 'That match has ended.', soft: 1 }); setTimeout(() => wsDrop(sp), 300); } ROOMS.delete(r.id); if (r.code) CODES.delete(r.code); return; }
   roomOut(r, { t: 'pl', id: c.pid }); roomOut(r, { t: 'tc', tc: tcOf(r) });
@@ -654,7 +658,8 @@ function wsMsg(c, m) {
         if (!sr || sr.code || sr.test || (sr.pvp && sr.ph === 'wait')) return soft('That match is not available to watch.');
         c.user = u; c.room = sr; c.spec = true; c.pid = -1; c.name = u.name; c.tm = 0; (sr.sp = sr.sp || new Set()).add(c);
         const sl = [...sr.pl.values()].map(o => ({ id: o.pid, n: o.name, tm: o.tm, ch: o.ch, pr: o.pr | 0, fx: o.fx || '' }));
-        if (sr.hg && sr.cs) setTimeout(() => wsOut(c, { t: 'hg', a: 'st', s: sr.cs }), 300);
+        if (sr.hg && sr.hgmeta) setTimeout(() => wsOut(c, Object.assign({ t: 'hg', a: 'meta' }, sr.hgmeta)), 150);
+        if (sr.hg && sr.cs) setTimeout(() => wsOut(c, { t: 'hg', a: 'st', s: sr.cs }), 600);
         return wsOut(c, { t: 'w', id: -1, spec: 1, room: sr.id, name: sr.name, priv: 0, code: '', co: sr.co ? 1 : 0, cw: sr.cw | 0, host: sr.host, tm: 0, pl: sl, tc: tcOf(sr), el: Date.now() - sr.t0, sc: sr.sc, lb: lbOf(sr), map: sr.map, ph: sr.ph, vl: Math.max(0, sr.vend - Date.now()), vt: vcount(sr), pvp: sr.pvp | 0, need: sr.pvp ? 2 * sr.pvp : 0, rw: sr.rw || [0, 0], rn: sr.rn | 0 });
       }
       let r = null;
@@ -695,8 +700,15 @@ function wsMsg(c, m) {
   const r = c.room, now = Date.now();
   if (m.t === 'hg' && r.hg) {
     if (m.a === 'vote') { if (r.hgs !== 'lobby') return; if (m.v === 0) r.hv.delete(c.pid); else r.hv.add(c.pid); return hgLobbyCheck(r); }
-    if (c.pid !== r.host) { if (r.hgs === 'live') hgSpecMsg(c, m, r); return; }
-    if (m.a === 'st' && m.s && typeof m.s === 'object') { if (now - (c.lhs || 0) < 150) return; c.lhs = now; const sn = JSON.stringify(m.s); if (sn.length > 40000) return; r.cs = m.s; roomOut(r, { t: 'hg', a: 'st', s: m.s }, c); }
+    if (m.a === 'rdy') { if (r.hgs === 'live' && r.rdy) { r.rdy.add(c.pid); if (r.rdy.size >= r.pl.size) hgBegin(r); } return; }
+    if (m.a === 'chat') { const tx = String(m.txt || '').slice(0, 120); if (tx && now - (c.lhc || 0) > 400) { c.lhc = now; roomOut(r, { t: 'hg', a: 'chat', who: c.name, txt: tx }, c); } return; }
+    if (c.pid !== r.host) {
+      if (r.hgs !== 'live') return;
+      if (HG_GUEST.has(m.a)) { const sn = JSON.stringify(m); if (sn.length > 1500) return; const h = r.pl.get(r.host); if (h) wsOut(h, Object.assign({}, m, { t: 'hg', f: c.pid })); return; }
+      return hgSpecMsg(c, m, r);
+    }
+    if (HG_HOSTOUT.has(m.a)) { const sn = JSON.stringify(m); if (sn.length > 2000) return; const out = Object.assign({}, m, { t: 'hg' }); if (m.to) { const o = r.pl.get(m.to | 0); if (o) wsOut(o, out); } else roomOut(r, out, c); return; }
+    if (m.a === 'st' && m.s && typeof m.s === 'object') { if (now - (c.lhs || 0) < 60) return; c.lhs = now; const sn = JSON.stringify(m.s); if (sn.length > 40000) return; r.cs = m.s; roomOut(r, { t: 'hg', a: 'st', s: m.s }, c); }
     else if (m.a === 'ev' && m.e && typeof m.e === 'object') { const sn = JSON.stringify(m.e); if (sn.length > 2000) return; roomOut(r, { t: 'hg', a: 'ev', e: m.e }, c); }
     return;
   }
