@@ -167,7 +167,12 @@ function testRoom() { let r = ROOMS.get('test-room'); if (!r) { r = newRoom('tes
 function crRoom(c) { let r = ROOMS.get('cr-' + c.id); if (!r) { r = newRoom('cr-' + c.id, 'CLAN ROOM · ' + c.name.toUpperCase(), ''); r.priv = true; r.cr = c.id; r.map = 'cr'; r.ph = 'play'; r.vend = Infinity; } return r; }
 /* Hunger Games: one arena at a time. The host's game runs the 24 tributes and the arena; the server only relays the host's snapshots to spectators and passes sponsor / supply-drop requests back to the host. It has no time limit. */
 const HG_ITEMS = { bread: 100, water: 50, medkit: 200, trident: 350 };
-function hgRoom() { for (const r of ROOMS.values()) if (r.hg) return r; const r = newRoom('hg-' + Date.now().toString(36), 'HUNGER GAMES', ''); r.priv = true; r.hg = 1; r.map = 'hg'; r.ph = 'play'; r.vend = Infinity; r.cs = null; r.sup = 0; return r; }
+function hgRoom() { const r = newRoom('hg-' + Date.now().toString(36) + Math.floor(Math.random() * 99), 'HUNGER GAMES', ''); r.priv = true; r.hg = 1; r.map = 'hg'; r.ph = 'play'; r.vend = Infinity; r.cs = null; r.sup = 0; r.hgs = 'lobby'; r.hv = new Set(); return r; }
+/* Hunger Games lobby: players wait here, and when half of them vote the match starts. One random player plays, the others watch live and can sponsor. */
+function hgLobby() { for (const r of ROOMS.values()) if (r.hg && r.hgs === 'lobby' && r.pl.size < 24) return r; const r = hgRoom(); r.hgs = 'lobby'; r.hv = new Set(); r.hgn = Date.now(); return r; }
+function hgLobbyOut(r) { const names = [...r.pl.values()].map(o => ({ id: o.pid, n: o.name, v: r.hv.has(o.pid) ? 1 : 0 })); const need = Math.max(1, Math.ceil(r.pl.size / 2)); roomOut(r, { t: 'hg', a: 'lobby', pl: names, v: r.hv.size, need }); }
+function hgLobbyCheck(r) { if (r.hgs !== 'lobby' || !r.pl.size) return; for (const id of [...r.hv]) if (!r.pl.has(id)) r.hv.delete(id); if (r.hv.size >= Math.max(1, Math.ceil(r.pl.size / 2))) hgGo(r); else hgLobbyOut(r); }
+function hgGo(r) { const ids = [...r.pl.keys()]; r.host = ids[(Math.random() * ids.length) | 0]; r.hs = Date.now(); r.hgs = 'live'; r.t0 = Date.now(); const h = r.pl.get(r.host); roomOut(r, { t: 'hg', a: 'go', host: r.host, hn: h ? h.name : '' }); }
 function hgSpecMsg(c, m, r) {
   const now = Date.now(); if (now - (c.lhg || 0) < 1200) return; c.lhg = now;
   const h = r.pl.get(r.host); if (!h) return;
@@ -397,8 +402,10 @@ function wsDrop(c) {
   if (c.dead) return; c.dead = true; try { c.sock.destroy(); } catch (e) { }
   if (c.user) { if (USERS.get(c.user.id) === c) USERS.delete(c.user.id); if (SOLOS.get(c.user.id) === c) SOLOS.delete(c.user.id); }
   const r = c.room; if (!r) return; if (c.spec) { if (r.sp) r.sp.delete(c); return; } r.pl.delete(c.pid); if (r.sq) { try { sqLeft(c, r); } catch (e) { } }
+  if (r.hg && r.hgs === 'live' && r.host === c.pid && r.pl.size) { roomOut(r, { t: 'err', m: 'The player left, so the match has ended.', soft: 1 }); for (const o of [...r.pl.values()]) setTimeout(() => wsDrop(o), 300); }
   if (!r.pl.size) { if (r.sp) for (const sp of [...r.sp]) { wsOut(sp, { t: 'err', m: 'That match has ended.', soft: 1 }); setTimeout(() => wsDrop(sp), 300); } ROOMS.delete(r.id); if (r.code) CODES.delete(r.code); return; }
   roomOut(r, { t: 'pl', id: c.pid }); roomOut(r, { t: 'tc', tc: tcOf(r) });
+  if (r.hg && r.hgs === 'lobby') { hgLobbyCheck(r); return; }
   if (r.pvp) { if (r.ph === 'wait') pvpQ(r); else pvpCheck(r); }
   if (r.co) coCheck(r);
   if (r.host === c.pid) { r.host = r.pl.keys().next().value; r.hs = Date.now(); roomOut(r, { t: 'h', host: r.host }); }
@@ -654,7 +661,7 @@ function wsMsg(c, m) {
       if (SQ.on && !m.test && m.sqv) r = sqRoom();   /* only clients that have the Squid Game map are sent in (an old cached page would show a normal map) */
       else if (m.cr) { const mc = clanOf(u.name); if (!mc) return soft('Join a clan to enter its room.'); r = crRoom(mc); }
       else if (m.ctf) { if (process.env.CTF_PRIVATE === '1' && !roleOf(u.name)) return soft('Capture the flag is only open to testers and developers right now.'); r = ctfRoom(); }
-      else if (m.hg) { r = hgRoom(); if (r.pl.size >= 1) return soft('The Hunger Games already have a player. You can watch them from the menu.'); }
+      else if (m.hg) { r = hgLobby(); }
       else if (m.br && typeof m.br === 'object') { r = brRoom(String(m.br.m || ''), String(m.br.k || '')); }
       else if (m.test) { if (!roleOf(u.name)) return soft('The test server is only for testers and developers.'); r = testRoom(); }
       else if (m.create) { let code = String(m.code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (m.code && (code.length < 3 || code.length > 10)) return soft('The code must be 3 to 10 letters or numbers.'); if (code && CODES.has(code)) return soft('That code is already taken. Choose another one.'); if (!code) code = newCode(); if (!code) return soft('Could not make a private server. Try again.'); r = newRoom('private-' + code, 'PRIVATE ' + code, code); if (m.co) { r.co = 1; r.cw = 0; r.name = 'CO-OP ' + code; } }
@@ -679,6 +686,7 @@ function wsMsg(c, m) {
       if (r.sq) { try { sqJoined(c, r); } catch (e) { console.error('sq', e); } }
       roomOut(r, { t: 'pj', p: { id: pid, n: c.name, tm: c.tm, ch: c.ch, pr: c.pr | 0, fx: c.fx || '', rk: c.rkc | 0 } }, c); roomOut(r, { t: 'tc', tc: tcOf(r) });
       if (r.pvp && r.ph === 'wait') { pvpQ(r); if (r.pl.size >= 2 * r.pvp) pvpFull(r); }
+      if (r.hg) hgLobbyCheck(r);
     }).catch(() => wsDrop(c));
     return;
   }
@@ -686,7 +694,8 @@ function wsMsg(c, m) {
   if (c.solo && m.t !== 's' && m.t !== 'fx') return;
   const r = c.room, now = Date.now();
   if (m.t === 'hg' && r.hg) {
-    if (c.pid !== r.host) return;
+    if (m.a === 'vote') { if (r.hgs !== 'lobby') return; if (m.v === 0) r.hv.delete(c.pid); else r.hv.add(c.pid); return hgLobbyCheck(r); }
+    if (c.pid !== r.host) { if (r.hgs === 'live') hgSpecMsg(c, m, r); return; }
     if (m.a === 'st' && m.s && typeof m.s === 'object') { if (now - (c.lhs || 0) < 150) return; c.lhs = now; const sn = JSON.stringify(m.s); if (sn.length > 40000) return; r.cs = m.s; roomOut(r, { t: 'hg', a: 'st', s: m.s }, c); }
     else if (m.a === 'ev' && m.e && typeof m.e === 'object') { const sn = JSON.stringify(m.e); if (sn.length > 2000) return; roomOut(r, { t: 'hg', a: 'ev', e: m.e }, c); }
     return;
@@ -913,7 +922,7 @@ const server = http.createServer(async (req, res) => {
       GCHAT.push(m); while (GCHAT.length > 100) GCHAT.shift();
       return send(res, 200, { ok: true, id: m.id });
     }
-    if (url === '/api/hg' && req.method === 'GET') { const r = [...ROOMS.values()].find(x => x.hg); return send(res, 200, { live: r ? [{ id: r.id, el: Date.now() - r.t0, sp: r.sp ? r.sp.size : 0, st: r.cs ? { l: r.cs.l | 0, d: r.cs.d | 0 } : null }] : [] }); }
+    if (url === '/api/hg' && req.method === 'GET') { const L = []; for (const r of ROOMS.values()) if (r.hg) { const h = r.pl.get(r.host); L.push({ id: r.id, s: r.hgs, n: r.pl.size, el: Date.now() - r.t0, sp: r.sp ? r.sp.size : 0, hn: h ? h.name : '', names: [...r.pl.values()].slice(0, 8).map(o => o.name), st: r.cs ? { l: r.cs.l | 0, d: r.cs.d | 0 } : null }); } return send(res, 200, { live: L.filter(x => x.s === 'live'), lobbies: L.filter(x => x.s === 'lobby') }); }
     if (url === '/api/rooms' && req.method === 'GET') {
       const now = Date.now(), list = [...ROOMS.values()].filter(r => !r.priv).map(r => ({ id: r.id, name: r.name, n: r.pl.size, tc: tcOf(r), el: now - r.t0, sc: r.sc, ph: r.ph, map: r.map }));
       if (!list.some(r => r.n < MAXP)) list.push({ id: '', name: 'NEW GENERAL SERVER', n: 0, tc: [0, 0], el: 0, sc: [0, 0] });
