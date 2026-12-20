@@ -175,7 +175,7 @@ function hgLobbyOut(r) { const names = [...r.pl.values()].map(o => ({ id: o.pid,
 function hgLobbyCheck(r) { if (r.hgs !== 'lobby' || !r.pl.size) return; for (const id of [...r.hv]) if (!r.pl.has(id)) r.hv.delete(id); if (r.hv.size >= Math.max(1, Math.ceil(r.pl.size / 2))) hgGo(r); else hgLobbyOut(r); }
 function hgGo(r) { const ids = [...r.pl.keys()]; r.host = ids[(Math.random() * ids.length) | 0]; r.hs = Date.now(); r.hgs = 'live'; r.t0 = Date.now(); const mt = hgMapTally(r), map = mt.quell > mt.forest ? 'quell' : 'forest'; const slots = [...Array(map === 'quell' ? 48 : 24).keys()]; for (let i = slots.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [slots[i], slots[j]] = [slots[j], slots[i]]; } const sl = {}, nm = {}; ids.forEach((id, i) => { sl[id] = slots[i]; nm[slots[i]] = r.pl.get(id).name; }); r.hgmeta = { seed: (Math.random() * 2147483647) | 0, sl, nm, host: r.host, map }; r.rdy = new Set(); r.began = 0; const h = r.pl.get(r.host); roomOut(r, Object.assign({ t: 'hg', a: 'go', hn: h ? h.name : '' }, r.hgmeta)); setTimeout(() => hgBegin(r), 45000); }
 function hgBegin(r) { if (r.began || !ROOMS.has(r.id)) return; r.began = 1; roomOut(r, { t: 'hg', a: 'begin' }); }
-const HG_GUEST = new Set(['p', 'pk', 'bp', 'drop', 'hit', 'talk', 'thn', 'vol']);
+const HG_GUEST = new Set(['p', 'pk', 'bp', 'drop', 'hit', 'talk', 'thn', 'vol', 'dead']);
 const HG_HOSTOUT = new Set(['ia', 'ir', 'bg', 'bs', 'hurt', 'gift', 'msg', 'end', 'say', 'thn', 'vol']);
 function hgSpecMsg(c, m, r) {
   const now = Date.now(); if (now - (c.lhg || 0) < 1200) return; c.lhg = now;
